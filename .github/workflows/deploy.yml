@@ -47,6 +47,9 @@ jobs:
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
+    env:
+      HAS_ART_KEY: ${{ secrets.ART_DEPLOY_KEY != '' }}
+      HAS_VAULT_KEY: ${{ secrets.VAULT_DEPLOY_KEY != '' }}
     steps:
       - uses: actions/checkout@v6
       - name: Check out the SRD
@@ -55,6 +58,32 @@ jobs:
           repository: ${{ env.SRD_REPO }}
           ref: ${{ needs.check.outputs.sha }}
           path: content/rangoric-srd
+      # The pictures and the card style live in private repositories. Each needs a read-only deploy key, saved in this
+      # repository's secrets. Without them the site still builds, with no pictures and plain notes.
+      - name: Check out the pictures
+        if: ${{ env.HAS_ART_KEY == 'true' }}
+        uses: actions/checkout@v6
+        with:
+          repository: Rangoric/rangoric-art
+          ssh-key: ${{ secrets.ART_DEPLOY_KEY }}
+          persist-credentials: false
+          path: .art
+      - name: Check out the card style
+        if: ${{ env.HAS_VAULT_KEY == 'true' }}
+        uses: actions/checkout@v6
+        with:
+          repository: Rangoric/rangoric-vault
+          ssh-key: ${{ secrets.VAULT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: .vault
+      - name: Add the web copies of the pictures
+        if: ${{ env.HAS_ART_KEY == 'true' }}
+        run: |
+          pip install --quiet pillow pyyaml
+          python3 scripts/web_pictures.py .art content
+      - name: Add the card style
+        if: ${{ env.HAS_VAULT_KEY == 'true' }}
+        run: cat .vault/.obsidian/snippets/srd-cards.css >> quartz/styles/custom.scss
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -88,6 +117,21 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  tidy:
+    # The uploaded build is the whole site in one download, pictures included, and anyone signed in to GitHub can get
+    # it from a public repository. Once the site is live nothing needs it.
+    needs: [build, deploy]
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[].id' \
+            | xargs -r -I{} gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/{}"
 
   record:
     # Remembers which SRD commit is live. The commit also keeps this repo "active",
