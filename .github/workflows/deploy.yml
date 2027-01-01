@@ -60,27 +60,31 @@ jobs:
           path: content/rangoric-srd
       # The pictures and the card style live in private repositories. Each needs a read-only deploy key, saved in this
       # repository's secrets. Without them the site still builds, with no pictures and plain notes.
-      - name: Check out the pictures
-        if: ${{ env.HAS_ART_KEY == 'true' }}
-        uses: actions/checkout@v6
-        with:
-          repository: Rangoric/rangoric-art
-          ssh-key: ${{ secrets.ART_DEPLOY_KEY }}
-          persist-credentials: false
-          path: .art
-      - name: Check out the card style
-        if: ${{ env.HAS_VAULT_KEY == 'true' }}
-        uses: actions/checkout@v6
-        with:
-          repository: Rangoric/rangoric-vault
-          ssh-key: ${{ secrets.VAULT_DEPLOY_KEY }}
-          persist-credentials: false
-          path: .vault
+      # Cloned by hand: actions/checkout can't tell that another private repository uses SHA-256, as the vault does.
+      - name: Check out the pictures and the card style
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ART_KEY: ${{ secrets.ART_DEPLOY_KEY }}
+          VAULT_KEY: ${{ secrets.VAULT_DEPLOY_KEY }}
+        run: |
+          keys="$RUNNER_TEMP/keys"
+          mkdir -m 700 "$keys"
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$keys/known_hosts"
+          clone() {  # <key> <repository> <folder>
+            [ -n "$1" ] || { echo "::notice::No key for $2: the site is built without it"; return 0; }
+            (umask 077; printf '%s\n' "$1" > "$keys/key")
+            GIT_SSH_COMMAND="ssh -i $keys/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$keys/known_hosts" \
+              git clone --quiet --depth 1 "git@github.com:$2.git" "$3"
+          }
+          clone "$ART_KEY" Rangoric/rangoric-art .art
+          clone "$VAULT_KEY" Rangoric/rangoric-vault .vault
+          rm -rf "$keys"
       - name: Add the web copies of the pictures
         if: ${{ env.HAS_ART_KEY == 'true' }}
         run: |
-          pip install --quiet pillow pyyaml
-          python3 scripts/web_pictures.py .art content
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow pyyaml
+          "$RUNNER_TEMP/venv/bin/python" scripts/web_pictures.py .art content
       - name: Add the card style
         if: ${{ env.HAS_VAULT_KEY == 'true' }}
         run: cat .vault/.obsidian/snippets/srd-cards.css >> quartz/styles/custom.scss
