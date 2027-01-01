@@ -215,6 +215,15 @@ function createRouter() {
   })()
 }
 
+// The Explorer plugin scrolls the open page's entry into view, which would scroll the page along with the list: pages
+// opened past their title, and links to a heading missed it. An entry scrolls only the list it is in.
+const scrollIntoView = Element.prototype.scrollIntoView
+Element.prototype.scrollIntoView = function (this: Element, arg?: boolean | ScrollIntoViewOptions) {
+  const list = this.closest(".explorer-ul")
+  if (!list) return scrollIntoView.call(this, arg)
+  list.scrollTop += this.getBoundingClientRect().top - list.getBoundingClientRect().top
+}
+
 createRouter()
 notifyNav(getFullSlug(window))
 
